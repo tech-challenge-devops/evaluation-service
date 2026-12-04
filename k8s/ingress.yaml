@@ -1,0 +1,24 @@
+# Exposto pelo Nginx Ingress Controller (ingressClassName: nginx).
+# Todos os serviços compartilham o mesmo Load Balancer; cada um declara
+# o seu próprio caminho no seu namespace.
+# As rotas do evaluation-service já começam com /evaluate, então não há rewrite.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: evaluation-service
+  namespace: evaluation
+  labels:
+    app.kubernetes.io/name: evaluation-service
+    app.kubernetes.io/part-of: togglemaster
+spec:
+  ingressClassName: nginx
+  rules:
+    - http:
+        paths:
+          - path: /evaluate
+            pathType: Prefix
+            backend:
+              service:
+                name: evaluation-service
+                port:
+                  name: http
