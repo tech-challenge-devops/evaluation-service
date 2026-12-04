@@ -127,3 +127,41 @@ Antes de aplicar:
 kubectl apply -k k8s/
 kubectl -n evaluation get pods,svc,ingress
 ```
+
+## 🐳 Docker
+
+Imagem multi-stage (compilação separada da execução), rodando como usuário sem
+privilégios (UID 10001) e com `HEALTHCHECK` em `/health`.
+
+```bash
+docker build -t evaluation-service .
+docker run --rm -p 8004:8004 --env-file .env evaluation-service
+```
+
+Para subir o ecossistema inteiro (5 serviços + bancos), use o `docker-compose.yml`
+do repositório raiz do projeto.
+
+## ☸️ Kubernetes
+
+Os manifestos ficam em `k8s/` (namespace `evaluation`) e são aplicados com Kustomize:
+
+```bash
+cd k8s
+kustomize edit set image evaluation-service=<conta>.dkr.ecr.us-east-1.amazonaws.com/evaluation-service:<tag>
+kubectl apply -k .
+```
+
+Antes de aplicar, troque os placeholders de `secret.yaml`, `configmap.yaml` e
+`serviceaccount.yaml` pelos valores de `terraform output` no
+`terraform-eks-infra`. Não faça commit de segredos reais.
+
+**Escalabilidade:** `hpa.yaml` escala de 2 a 10 pods quando a CPU média passa de
+70% do `requests.cpu` (exige o Metrics Server). Para testar:
+
+```bash
+hey -z 2m -c 50 "http://<load-balancer>/evaluate?user_id=u1&flag_name=demo-flag"
+kubectl -n evaluation get hpa,pods -w
+```
+
+**Desenvolvimento local:** `AWS_SQS_ENDPOINT_URL` (opcional) aponta o SQS para
+uma fila local, como o LocalStack do docker compose.

@@ -1,0 +1,12 @@
+.git
+.github
+.env
+.env.*
+k8s/
+*.md
+Dockerfile
+.dockerignore
+__pycache__/
+*.pyc
+.venv/
+venv/

@@ -7,7 +7,7 @@ metadata:
     app.kubernetes.io/name: evaluation-service
     app.kubernetes.io/part-of: togglemaster
 spec:
-  replicas: 2
+  # Sem "replicas": quem define o número de pods é o HorizontalPodAutoscaler (hpa.yaml).
   revisionHistoryLimit: 5
   selector:
     matchLabels:
