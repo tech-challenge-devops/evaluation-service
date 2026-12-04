@@ -11,4 +11,4 @@ data:
   FLAG_SERVICE_URL: "http://flag-service.flag.svc.cluster.local:8002"
   TARGETING_SERVICE_URL: "http://targeting-service.targeting.svc.cluster.local:8003"
   AWS_REGION: "us-east-1"
-  AWS_SQS_URL: "https://sqs.us-east-1.amazonaws.com/123456789012/togglemaster-evaluation-events"
+  AWS_SQS_URL: "https://sqs.us-east-1.amazonaws.com/123456789012/togglemaster-dev-evaluation-events"
