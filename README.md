@@ -101,3 +101,29 @@ Saída (exemplo): `{"flag_name":"enable-new-dashboard","user_id":"user-abc","res
 
 **4. Verifique a Fila SQS:** Após fazer as chamadas acima, vá até o console da AWS, abra sua fila SQS e verifique se as mensagens (`EvaluationEvent`) estão chegando.
 
+
+## Kubernetes (`k8s/`)
+
+Manifestos para implantar o `evaluation-service` no EKS:
+
+| Arquivo | Conteúdo |
+|---|---|
+| `namespace.yaml` | Namespace `evaluation` |
+| `serviceaccount.yaml` | ServiceAccount do pod com anotação IRSA para acessar SQS/DynamoDB |
+| `configmap.yaml` | Variáveis não sensíveis (`PORT`, `FLAG_SERVICE_URL`, `TARGETING_SERVICE_URL`, `AWS_REGION`, `AWS_SQS_URL`) |
+| `secret.yaml` | Variáveis sensíveis em base64 (`REDIS_URL`, `SERVICE_API_KEY`) — **placeholders** |
+| `deployment.yaml` | Deployment com imagem do ECR, requests/limits e probes em `/health` |
+| `service.yaml` | Service `ClusterIP` na porta 8004 |
+| `ingress.yaml` | Rota `/evaluate` no Nginx Ingress |
+| `kustomization.yaml` | Aplica tudo de uma vez |
+
+Antes de aplicar:
+
+1. Troque `123456789012` pelo ID da sua conta AWS na imagem (`deployment.yaml`) e na anotação `eks.amazonaws.com/role-arn` do `serviceaccount.yaml` (output do `terraform-eks-iam`).
+2. Preencha o `secret.yaml` com os valores reais (saídas do Terraform), em base64:
+   `echo -n 'valor' | base64`. Não faça commit dos valores reais.
+
+```bash
+kubectl apply -k k8s/
+kubectl -n evaluation get pods,svc,ingress
+```
