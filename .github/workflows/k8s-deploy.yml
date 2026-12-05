@@ -1,0 +1,126 @@
+name: Kubernetes (deploy / destroy)
+
+# Execução manual em Actions > "Kubernetes (deploy / destroy)" > Run workflow.
+#
+# Secrets do repositório: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+# (e AWS_SESSION_TOKEN no AWS Academy).
+#
+# Em Settings > Environments > dev | hml | prd:
+#   secret   K8S_SECRET_ENV   conteúdo do Secret em formato .env (CHAVE=valor por linha)
+#   variable K8S_CONFIG_ENV   (opcional) conteúdo do ConfigMap em formato .env
+#   variable EKS_CLUSTER_NAME (opcional) padrão: cloud-native-eks-<ambiente>
+# Sem K8S_SECRET_ENV, o deploy mantém o Secret que já está no cluster (nunca
+# aplica os placeholders do k8s/secret.yaml).
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Ambiente
+        type: choice
+        options: [dev, hml, prd]
+        default: dev
+      action:
+        description: Ação
+        type: choice
+        options: [deploy, destroy]
+        default: deploy
+      image_tag:
+        description: Tag da imagem no ECR (o SHA do commit ou latest)
+        type: string
+        default: latest
+      confirm:
+        description: 'Para destroy, digite "destroy-<ambiente>" (ex.: destroy-dev)'
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: k8s-evaluation-service-${{ inputs.environment }}
+  cancel-in-progress: false
+
+env:
+  SERVICE: evaluation-service
+  NAMESPACE: evaluation
+  AWS_REGION: us-east-1
+  KUSTOMIZE_DIR: k8s
+
+jobs:
+  k8s:
+    name: ${{ inputs.action }} (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Confirmar destroy
+        if: inputs.action == 'destroy' && inputs.confirm != format('destroy-{0}', inputs.environment)
+        run: |
+          echo "::error::Para destruir, digite exatamente destroy-${{ inputs.environment }} no campo de confirmação."
+          exit 1
+
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: kubeconfig do EKS
+        env:
+          CLUSTER: ${{ vars.EKS_CLUSTER_NAME || format('cloud-native-eks-{0}', inputs.environment) }}
+        run: aws eks update-kubeconfig --name "$CLUSTER" --region "$AWS_REGION"
+
+      - name: Preparar manifestos
+        if: inputs.action == 'deploy'
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          SECRET_ENV: ${{ secrets.K8S_SECRET_ENV }}
+          CONFIG_ENV: ${{ vars.K8S_CONFIG_ENV }}
+        working-directory: k8s
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          registry="$account.dkr.ecr.$AWS_REGION.amazonaws.com"
+
+          # Imagem do ECR da conta e role IRSA do ambiente.
+          sed -i "s#123456789012.dkr.ecr.us-east-1.amazonaws.com/$SERVICE:latest#$registry/$SERVICE:$IMAGE_TAG#" *.yaml
+          sed -i "s#arn:aws:iam::123456789012:role/togglemaster-dev-#arn:aws:iam::$account:role/togglemaster-$ENVIRONMENT-#" serviceaccount.yaml
+
+          if [ -n "$SECRET_ENV" ]; then
+            printf '%s\n' "$SECRET_ENV" > /tmp/secret.env
+            kubectl create secret generic "$SERVICE-secret" -n "$NAMESPACE" \
+              --from-env-file=/tmp/secret.env --dry-run=client -o yaml > secret.yaml
+            rm /tmp/secret.env
+          else
+            echo "::warning::K8S_SECRET_ENV não cadastrado: o Secret atual do cluster é mantido."
+            sed -i '/^  - secret.yaml$/d' kustomization.yaml
+            if ! kubectl -n "$NAMESPACE" get secret "$SERVICE-secret" >/dev/null 2>&1; then
+              echo "::error::O Secret $SERVICE-secret não existe no cluster. Cadastre K8S_SECRET_ENV no Environment."
+              exit 1
+            fi
+          fi
+
+          if [ -n "$CONFIG_ENV" ]; then
+            printf '%s\n' "$CONFIG_ENV" > /tmp/config.env
+            kubectl create configmap "$SERVICE-config" -n "$NAMESPACE" \
+              --from-env-file=/tmp/config.env --dry-run=client -o yaml > configmap.yaml
+          fi
+
+      - name: Deploy
+        if: inputs.action == 'deploy'
+        run: |
+          kubectl apply -k "$KUSTOMIZE_DIR"
+          kubectl -n "$NAMESPACE" rollout status deployment/"$SERVICE" --timeout=5m
+
+      # Apaga tudo o que os manifestos criaram, inclusive o namespace (e, com
+      # ele, Secrets, ConfigMaps, HPA e Ingress do serviço).
+      - name: Destroy
+        if: inputs.action == 'destroy'
+        run: |
+          kubectl delete -k "$KUSTOMIZE_DIR" --ignore-not-found --wait=true --timeout=5m
+          kubectl delete namespace "$NAMESPACE" --ignore-not-found --wait=true --timeout=5m
+

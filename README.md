@@ -165,3 +165,32 @@ kubectl -n evaluation get hpa,pods -w
 
 **Desenvolvimento local:** `AWS_SQS_ENDPOINT_URL` (opcional) aponta o SQS para
 uma fila local, como o LocalStack do docker compose.
+
+## Deploy e destroy pelo GitHub Actions
+
+`.github/workflows/k8s-deploy.yml` roda manualmente (Actions → *Kubernetes
+(deploy / destroy)*), escolhendo o ambiente (`dev`, `hml`, `prd`) e a ação:
+
+- **deploy**: troca nos manifestos a imagem pela do ECR da conta (tag
+  escolhida, `latest` por padrão) e a role IRSA pela do ambiente, gera o Secret
+  a partir do secret `K8S_SECRET_ENV` do GitHub Environment e roda
+  `kubectl apply -k`, esperando o rollout.
+- **destroy**: exige a confirmação `destroy-<ambiente>` e roda
+  `kubectl delete -k`, apagando também o namespace `evaluation`.
+
+Cadastre no repositório `AWS_ACCESS_KEY_ID` e `AWS_SECRET_ACCESS_KEY` (e
+`AWS_SESSION_TOKEN` no AWS Academy) e, em *Settings → Environments* de cada
+ambiente, o secret `K8S_SECRET_ENV` (uma linha `CHAVE=valor` por chave do
+`k8s/secret.yaml`). Opcionais: a variável `K8S_CONFIG_ENV` (substitui o
+ConfigMap) e `EKS_CLUSTER_NAME` (padrão `cloud-native-eks-<ambiente>`). Sem
+`K8S_SECRET_ENV`, o deploy mantém o Secret que já está no cluster.
+
+Com o domínio do `terraform-eks-infra`, o serviço responde em
+`https://api.<ambiente>.techchallenge.cloud` (em prd,
+`https://api.techchallenge.cloud`), no mesmo caminho do Ingress.
+
+Pela linha de comando:
+
+```bash
+kubectl delete -k k8s/
+```
