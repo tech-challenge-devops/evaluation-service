@@ -1,0 +1,76 @@
+name: Docker
+
+# PR: compila a imagem (valida o Dockerfile).
+# Push na main: compila e publica no ECR com as tags <sha> e latest,
+# se os secrets AWS_ACCESS_KEY_ID e AWS_SECRET_ACCESS_KEY existirem
+# (e AWS_SESSION_TOKEN, no AWS Academy).
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  IMAGE_NAME: evaluation-service
+  AWS_REGION: us-east-1
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          tags: ${{ env.IMAGE_NAME }}:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  push-ecr:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    env:
+      HAS_AWS: ${{ secrets.AWS_ACCESS_KEY_ID != '' }}
+    steps:
+      - name: Sem credenciais da AWS
+        if: env.HAS_AWS != 'true'
+        run: echo "::notice::Cadastre AWS_ACCESS_KEY_ID e AWS_SECRET_ACCESS_KEY para publicar no ECR."
+
+      - uses: actions/checkout@v4
+        if: env.HAS_AWS == 'true'
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        if: env.HAS_AWS == 'true'
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - id: ecr
+        if: env.HAS_AWS == 'true'
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - uses: docker/setup-buildx-action@v3
+        if: env.HAS_AWS == 'true'
+
+      - name: Build e push
+        if: env.HAS_AWS == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ steps.ecr.outputs.registry }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+            ${{ steps.ecr.outputs.registry }}/${{ env.IMAGE_NAME }}:latest
+          cache-from: type=gha

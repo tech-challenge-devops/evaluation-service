@@ -127,3 +127,70 @@ Antes de aplicar:
 kubectl apply -k k8s/
 kubectl -n evaluation get pods,svc,ingress
 ```
+
+## 🐳 Docker
+
+Imagem multi-stage (compilação separada da execução), rodando como usuário sem
+privilégios (UID 10001) e com `HEALTHCHECK` em `/health`.
+
+```bash
+docker build -t evaluation-service .
+docker run --rm -p 8004:8004 --env-file .env evaluation-service
+```
+
+Para subir o ecossistema inteiro (5 serviços + bancos), use o `docker-compose.yml`
+do repositório raiz do projeto.
+
+## ☸️ Kubernetes
+
+Os manifestos ficam em `k8s/` (namespace `evaluation`) e são aplicados com Kustomize:
+
+```bash
+cd k8s
+kustomize edit set image evaluation-service=<conta>.dkr.ecr.us-east-1.amazonaws.com/evaluation-service:<tag>
+kubectl apply -k .
+```
+
+Antes de aplicar, troque os placeholders de `secret.yaml`, `configmap.yaml` e
+`serviceaccount.yaml` pelos valores de `terraform output` no
+`terraform-eks-infra`. Não faça commit de segredos reais.
+
+**Escalabilidade:** `hpa.yaml` escala de 2 a 10 pods quando a CPU média passa de
+70% do `requests.cpu` (exige o Metrics Server). Para testar:
+
+```bash
+hey -z 2m -c 50 "http://<load-balancer>/evaluate?user_id=u1&flag_name=demo-flag"
+kubectl -n evaluation get hpa,pods -w
+```
+
+**Desenvolvimento local:** `AWS_SQS_ENDPOINT_URL` (opcional) aponta o SQS para
+uma fila local, como o LocalStack do docker compose.
+
+## Deploy e destroy pelo GitHub Actions
+
+`.github/workflows/k8s-deploy.yml` roda manualmente (Actions → *Kubernetes
+(deploy / destroy)*), escolhendo o ambiente (`dev`, `hml`, `prd`) e a ação:
+
+- **deploy**: troca nos manifestos a imagem pela do ECR da conta (tag
+  escolhida, `latest` por padrão) e a role IRSA pela do ambiente, gera o Secret
+  a partir do secret `K8S_SECRET_ENV` do GitHub Environment e roda
+  `kubectl apply -k`, esperando o rollout.
+- **destroy**: exige a confirmação `destroy-<ambiente>` e roda
+  `kubectl delete -k`, apagando também o namespace `evaluation`.
+
+Cadastre no repositório `AWS_ACCESS_KEY_ID` e `AWS_SECRET_ACCESS_KEY` (e
+`AWS_SESSION_TOKEN` no AWS Academy) e, em *Settings → Environments* de cada
+ambiente, o secret `K8S_SECRET_ENV` (uma linha `CHAVE=valor` por chave do
+`k8s/secret.yaml`). Opcionais: a variável `K8S_CONFIG_ENV` (substitui o
+ConfigMap) e `EKS_CLUSTER_NAME` (padrão `cloud-native-eks-<ambiente>`). Sem
+`K8S_SECRET_ENV`, o deploy mantém o Secret que já está no cluster.
+
+Com o domínio do `terraform-eks-infra`, o serviço responde em
+`https://api.<ambiente>.techchallenge.cloud` (em prd,
+`https://api.techchallenge.cloud`), no mesmo caminho do Ingress.
+
+Pela linha de comando:
+
+```bash
+kubectl delete -k k8s/
+```
